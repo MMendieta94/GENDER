@@ -76,6 +76,15 @@
   .row{display:flex;justify-content:space-between;align-items:center;gap:10px}
   @media (max-width:900px){.chips{grid-template-columns:repeat(2,1fr)}}
   td.cl{font-weight:700;font-size:1.05em}
+  td.g.SCRUBS,td.zn.Z02{background:#ffd54f;color:#000}
+  td.g.TRANSFERS,td.zn.Z04{background:#d32f2f;color:#fff}
+  td.g.SUPERBIGS,td.zn.Z07{background:#1f4fd8;color:#fff}
+  td.zn{font-weight:900;font-size:1.6em;letter-spacing:1px;line-height:1}
+  table.hist td.zn{font-size:1.1em;text-align:center}
+  td.zn.Z01{background:#fff;color:#000}
+  td.zn.Z03{background:#4caf50;color:#000}
+  td.zn.Z05{background:#fff6c4;color:#000}
+  td.zn.Z06{background:#ff9800;color:#000}
   td.cl.A{background:#ffe5e5;color:#d10000;font-size:2.2em;font-weight:900;line-height:1}
   table.hist td.cl.A{font-size:1.6em}td.cl.B{background:#fff1c2;color:#6b4e00}td.cl.C{background:#ffe0cc;color:#7a3300}td.cl.D{background:#f8d7da;color:#7a1020}td.cl.NA{color:#999;font-weight:400}
 </style>
@@ -152,8 +161,8 @@
     <div class="row"><h2 style="margin:0">Historial de escaneos</h2>
       <div><button class="sec" id="btnCsv">Exportar CSV</button> <button class="sec" id="btnClr">Limpiar</button></div></div>
     <table class="hist" style="margin-top:10px">
-      <thead><tr><th>Hora</th><th>Case</th><th>Item Number</th><th style="text-align:center">Gender</th><th style="text-align:center">Class</th><th>Origen</th></tr></thead>
-      <tbody id="histBody"><tr><td colspan="6" style="color:#999">Sin escaneos</td></tr></tbody>
+      <thead><tr><th>Hora</th><th>Case</th><th>Item Number</th><th style="text-align:center">Class</th><th style="text-align:center">Gender</th><th style="text-align:center">Zone</th><th>Origen</th></tr></thead>
+      <tbody id="histBody"><tr><td colspan="7" style="color:#999">Sin escaneos</td></tr></tbody>
     </table>
   </section>
 
@@ -171,7 +180,7 @@ const DEFAULT_EVERY_MIN = 5;
 
 /* ===================== Estado ===================== */
 const FILES = new Map();   // key -> {key, id, name, type, source, modified, rows, data}
-const DB = { stock:new Map(), prefix:new Map(), style:new Map(), ovr:new Set(), cases:new Map(), abc:new Map() };
+const DB = { stock:new Map(), prefix:new Map(), style:new Map(), ovr:new Set(), cases:new Map(), abc:new Map(), scrub:new Set() };
 const hist = [];
 const $ = id => document.getElementById(id);
 const up = v => (v == null ? '' : String(v)).trim().toUpperCase();
@@ -211,16 +220,25 @@ function pickSheet(wb, preferred){
 }
 function rowsOf(ws){ return XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:null, blankrows:false}); }
 
+const PARSE_V = 2; // sube cuando cambia lo que se extrae de los Excel (invalida la caché)
+// Misma regla que "Consolidación de Zonas": SCRUBS, SCRUB, SCW, SCM en la descripción
+const RE_SCRUB = /\bscrubs?\b|\bscw\b|\bscm\b/i;
+function isScrubDesc(d){ return d != null && RE_SCRUB.test(String(d)); }
+// Misma regla que "Inventory Classification": Item que empieza con estos prefijos = Super Bigs
+const SUPERBIGS_PREFIXES = ['BG','JT','ON','SQ','LK','MK','LS','CJ'];
+function isSuperbig(it){ const u = up(it); return SUPERBIGS_PREFIXES.some(p => u.startsWith(p)); }
+
 // Convierte un Excel a datos compactos según su tipo
 function parseBuffer(buf, type){
   const wb = XLSX.read(buf, {type:'array', dense:true, cellDates:false, cellFormula:false, cellHTML:false, cellText:false, cellStyles:false});
   if (type === 'stock'){
     const rows = rowsOf(pickSheet(wb, ['StockSummaryReport'])), h = rows[0] || [];
-    const ci = colIdx(h, ['ItemNumber','Item Number'], 1), cg = colIdx(h, ['Gender'], 24);
-    const items = [], gens = [];
+    const ci = colIdx(h, ['ItemNumber','Item Number'], 1), cg = colIdx(h, ['Gender'], 24), cd = colIdx(h, ['Description'], 3);
+    const items = [], gens = [], scr = [];
     for (let r = 1; r < rows.length; r++){ const row = rows[r]; if (!row) continue;
-      const it = up(row[ci]); if (!it) continue; items.push(it); gens.push(normGender(row[cg])); }
-    return {items, gens, rows: items.length};
+      const it = up(row[ci]); if (!it) continue; items.push(it); gens.push(normGender(row[cg]));
+      if (isScrubDesc(row[cd])) scr.push(it); }
+    return {items, gens, scr, rows: items.length};
   }
   if (type === 'abc'){
     const rows = rowsOf(pickSheet(wb, ['ABC'])), h = rows[0] || [];
@@ -239,27 +257,33 @@ function parseBuffer(buf, type){
   }
   const rows = rowsOf(pickSheet(wb, ['AgingLocationsReport'])), h = rows[0] || [];
   const cc = colIdx(h, ['Case'], 2), ci = colIdx(h, ['Item Number','ItemNumber'], 4);
-  const c = [], i = [];
+  const cb = colIdx(h, ['BU'], 1), cd = colIdx(h, ['Description'], 5);
+  const c = [], i = [], b = [], scr = [];
   for (let r = 1; r < rows.length; r++){ const row = rows[r]; if (!row) continue;
-    const cs = up(row[cc]), it = up(row[ci]); if (!cs || !it) continue; c.push(cs); i.push(it); }
-  return {c, i, rows: c.length};
+    const cs = up(row[cc]), it = up(row[ci]); if (!cs || !it) continue;
+    c.push(cs); i.push(it); b.push(up(row[cb]));
+    if (isScrubDesc(row[cd])) scr.push(it); }
+  return {c, i, b, scr, rows: c.length};
 }
 
 /* ===================== Índices ===================== */
 function bump(map, k, g){ if (!k) return; let o = map.get(k); if (!o){ o = {WOMEN:0, MEN:0}; map.set(k, o); } o[g]++; }
 function rebuild(){
-  DB.stock.clear(); DB.prefix.clear(); DB.style.clear(); DB.ovr.clear(); DB.cases.clear(); DB.abc.clear();
+  DB.stock.clear(); DB.prefix.clear(); DB.style.clear(); DB.ovr.clear(); DB.cases.clear(); DB.abc.clear(); DB.scrub.clear();
   for (const f of FILES.values()){
     const d = f.data;
     if (f.type === 'stock'){
       for (let k = 0; k < d.items.length; k++){ const it = d.items[k], g = d.gens[k];
         DB.stock.set(it, g); bump(DB.prefix, it.slice(0,9), g); bump(DB.style, it.split('-')[0], g); }
+      (d.scr || []).forEach(it => DB.scrub.add(it));
     } else if (f.type === 'abc'){
       for (let k = 0; k < d.items.length; k++) if (d.cls[k]) DB.abc.set(d.items[k], d.cls[k]);
     } else if (f.type === 'ovr'){
       for (const it of d.items) DB.ovr.add(it);
     } else {
-      for (let k = 0; k < d.c.length; k++){ let s = DB.cases.get(d.c[k]); if (!s){ s = new Set(); DB.cases.set(d.c[k], s); } s.add(d.i[k]); }
+      for (let k = 0; k < d.c.length; k++){ let s = DB.cases.get(d.c[k]); if (!s){ s = new Map(); DB.cases.set(d.c[k], s); }
+        if (!s.has(d.i[k]) || !s.get(d.i[k])) s.set(d.i[k], d.b ? d.b[k] : ''); }
+      (d.scr || []).forEach(it => DB.scrub.add(it));
     }
   }
   refreshStatus();
@@ -293,7 +317,7 @@ async function handleLocal(list){
     try{
       const data = parseBuffer(await f.arrayBuffer(), t);
       // Si es el mismo tipo único (stock/ovr) o mismo nombre, reemplaza
-      FILES.set('local:' + f.name, {key:'local:' + f.name, name:f.name, type:t, source:'local', modified:f.lastModified, data});
+      FILES.set('local:' + f.name, {key:'local:' + f.name, name:f.name, type:t, source:'local', modified:f.lastModified, v:PARSE_V, data});
       log(`✓ ${f.name}: ${data.rows.toLocaleString()} renglones`);
     }catch(e){ log('✗ Error en ' + f.name + ': ' + e.message); }
     await tick();
@@ -377,17 +401,17 @@ async function syncDrive(){
     for (const f of list){
       n++;
       const k = 'drive:' + f.id, cur = FILES.get(k);
-      if (cur && cur.modified === f.modifiedTime) continue;
+      if (cur && cur.modified === f.modifiedTime && cur.v === PARSE_V) continue;
       const type = fileType(f.name);
       let rec = null;
       const cached = await IDB.get(k);
-      if (cached && cached.modified === f.modifiedTime){ rec = cached; }
+      if (cached && cached.modified === f.modifiedTime && cached.v === PARSE_V){ rec = cached; }
       else{
         try{
           busy(`Descargando ${f.name} (${n}/${list.length})…`); await tick();
           const buf = await driveDownload(f, key);
           busy(`Procesando ${f.name} (${n}/${list.length})…`); await tick();
-          rec = {id:k, key:k, name:f.name, type, source:'drive', modified:f.modifiedTime, data:parseBuffer(buf, type)};
+          rec = {id:k, key:k, name:f.name, type, source:'drive', modified:f.modifiedTime, v:PARSE_V, data:parseBuffer(buf, type)};
           IDB.put(rec);
         }catch(e){ errores++; log('✗ ' + f.name + ': ' + e.message); continue; }
       }
@@ -407,7 +431,7 @@ async function syncDrive(){
     // Sin conexión: usar lo último guardado
     if (![...FILES.keys()].some(k => k.startsWith('drive:'))){
       const all = (await IDB.all()) || [];
-      all.forEach(r => FILES.set(r.id, r));
+      all.filter(r => r.v === PARSE_V).forEach(r => FILES.set(r.id, r));
       if (all.length){ rebuild(); $('driveLine').innerHTML += ' · usando la última copia guardada'; }
     }
   }finally{
@@ -441,7 +465,27 @@ function genderOf(itemRaw){
 
 function classOf(it){ return DB.abc.get(up(it)) || ''; }
 function classTd(cl){ return `<td class="cl ${cl ? esc(cl) : 'NA'}">${cl ? esc(cl) : '—'}</td>`; }
-const RES_HEAD = '<thead><tr><th>Case</th><th>Item Number</th><th>Gender</th><th>Class</th></tr></thead>';
+const RES_HEAD = '<thead><tr><th>Case</th><th>Item Number</th><th>Class</th><th>Gender</th><th>Zone</th></tr></thead>';
+const GKEY = g => g.replace(/\s+/g,'').toUpperCase();
+function genderTd(g){ return `<td class="g ${GKEY(g)}">${esc(g)}</td>`; }
+function zoneTd(z){ return `<td class="zn Z${z}">${z}</td>`; }
+
+/* Zone por Item (en orden de prioridad):
+   04 Transfers  → la caja tiene más de 3 Item Numbers o más de 1 Gender
+   02 Scrubs     → descripción con SCRUBS/SCRUB/SCW/SCM (regla de Consolidación de Zonas)
+   01 Savage X   → BU del AgingLocationsReport
+   03 Yitty      → BU del AgingLocationsReport (Yitty / Yitty Activewear)
+   07 Super Bigs → prefijo del Item (regla de Inventory Classification)
+   06 Men / 05 Women */
+function zoneFor(it, bu, baseG, transfer){
+  if (transfer) return {z:'04', g:'Transfers'};
+  if (DB.scrub.has(it)) return {z:'02', g:'Scrubs'};
+  const b = up(bu);
+  if (b === 'SAVAGE X' || b.startsWith('SAVAGE')) return {z:'01', g:baseG};
+  if (b.startsWith('YITTY')) return {z:'03', g:baseG};
+  if (isSuperbig(it)) return {z:'07', g:'Super Bigs'};
+  return baseG === 'MEN' ? {z:'06', g:'MEN'} : {z:'05', g:'WOMEN'};
+}
 
 /* ===================== Búsqueda por Case ===================== */
 function buscar(){
@@ -452,7 +496,7 @@ function buscar(){
   const fail = msg => { $('result').innerHTML = `<div class="msg warn">${msg}</div>`; $('caseIn').focus(); };
 
   if (!items) return fail(`El Case <b>${esc(c)}</b> no está en los archivos de ubicación cargados.`);
-  const list = [...items];
+  const list = [...items.keys()];
   let show = list, note = '';
   if (list.length > 1){
     if (!DB.ovr.size) return fail(`El Case <b>${esc(c)}</b> tiene ${list.length} Item Numbers. Carga el <b>OrderVisibilityUnitDetailsReport</b> para filtrarlos.`);
@@ -461,46 +505,25 @@ function buscar(){
     if (!show.length) return fail(`El Case <b>${esc(c)}</b> tiene ${list.length} Item Numbers y ninguno aparece en el OrderVisibilityUnitDetailsReport.`);
     note = `Caja con ${list.length} Item Numbers · ${show.length} aparecen en OrderVisibility` + (hidden ? ` · ${hidden} no se muestran` : '');
   }
+  const baseG = it => { const r = genderOf(it); return r ? r.g : 'WOMEN'; };
+  const transfer = list.length > 3 || new Set(list.map(baseG)).size > 1;
+  if (transfer) note = (note ? note + ' · ' : '') + `Transfers: ${list.length} Item Numbers / ${new Set(list.map(baseG)).size} Gender(s) en la caja`;
   const rows = show.map(it => {
-    const r = genderOf(it), g = r ? r.g : 'WOMEN';
+    const zr = zoneFor(it, items.get(it), baseG(it), transfer);
     const cl = classOf(it);
-    addHist(c, it, g, cl, list.length > 1 ? 'Multi-SKU + OVR' : 'Caja 1 SKU');
-    return `<tr><td>${esc(c)}</td><td>${esc(it)}</td><td class="g ${g}">${g}</td>${classTd(cl)}</tr>`;
+    addHist(c, it, zr.g, cl, zr.z, list.length > 1 ? 'Multi-SKU + OVR' : 'Caja 1 SKU');
+    return `<tr><td>${esc(c)}</td><td>${esc(it)}</td>${classTd(cl)}${genderTd(zr.g)}${zoneTd(zr.z)}</tr>`;
   }).join('');
   $('result').innerHTML = `<table class="res">${RES_HEAD}<tbody>${rows}</tbody></table>` + (note ? `<div class="sub">${note}</div>` : '');
   $('caseIn').focus();
 }
 
-function manualBox(){
-  return `<div class="manual"><div class="lbl">CAPTURAR MANUAL</div>
-    <div class="scanrow"><input id="manIn" placeholder="Escribe el Item Number (con 9 caracteres basta)" autocomplete="off"><button id="manBtn">Ver Gender</button></div>
-    <div id="manOut"></div></div>`;
-}
-function wireManual(c){
-  const inp = $('manIn'), out = $('manOut');
-  inp.focus();
-  const run = commit => {
-    const v = up(inp.value);
-    if (v.length < 9){ out.innerHTML = v ? `<div class="sub">Faltan ${9 - v.length} caracter(es)…</div>` : ''; return; }
-    const r = genderOf(v);
-    if (!r){ out.innerHTML = `<div class="msg warn">No hay ningún Item en el StockSummaryReport que comience con <b>${esc(v.slice(0,9))}</b>.</div>`; return; }
-    const cl = classOf(v);
-    out.innerHTML = `<table class="res">${RES_HEAD}
-      <tbody><tr><td>${esc(c)}</td><td>${esc(v)}</td><td class="g ${r.g}">${r.g}</td>${classTd(cl)}</tr></tbody></table>
-      <div class="sub">Coincidencia por ${r.how === 'exacto' ? 'Item exacto' : r.how}${r.detail ? ' · ' + r.detail : ''}</div>`;
-    if (commit){ addHist(c, v, r.g, cl, 'Manual'); inp.value = ''; $('caseIn').focus(); }
-  };
-  inp.addEventListener('input', () => run(false));
-  inp.addEventListener('keydown', e => { if (e.key === 'Enter') run(true); });
-  $('manBtn').addEventListener('click', () => run(true));
-}
-
 /* ===================== Historial ===================== */
-function addHist(c, it, g, cl, src){ hist.unshift({t:new Date().toLocaleTimeString('es-MX'), c, it, g, cl, src}); renderHist(); }
+function addHist(c, it, g, cl, z, src){ hist.unshift({t:new Date().toLocaleTimeString('es-MX'), c, it, g, cl, z, src}); renderHist(); }
 function renderHist(){
   $('histBody').innerHTML = hist.length ? hist.slice(0,300).map(h =>
-    `<tr><td>${h.t}</td><td>${esc(h.c)}</td><td>${esc(h.it)}</td><td class="g ${h.g}">${h.g}</td>${classTd(h.cl).replace('<td class="cl','<td style="text-align:center" class="cl')}<td><span class="tag">${h.src}</span></td></tr>`).join('')
-    : '<tr><td colspan="6" style="color:#999">Sin escaneos</td></tr>';
+    `<tr><td>${h.t}</td><td>${esc(h.c)}</td><td>${esc(h.it)}</td>${classTd(h.cl).replace('<td class="cl','<td style="text-align:center" class="cl')}${genderTd(h.g).replace('<td ','<td style="text-align:center" ')}${zoneTd(h.z)}<td><span class="tag">${h.src}</span></td></tr>`).join('')
+    : '<tr><td colspan="7" style="color:#999">Sin escaneos</td></tr>';
 }
 
 /* ===================== Eventos ===================== */
@@ -524,7 +547,7 @@ $('caseIn').addEventListener('keydown', e => { if (e.key === 'Enter') buscar(); 
 $('btnBuscar').onclick = buscar;
 $('btnClr').onclick = () => { hist.length = 0; renderHist(); };
 $('btnCsv').onclick = () => {
-  const csv = 'Hora,Case,Item Number,Gender,Class,Origen\n' + hist.map(h => [h.t,h.c,h.it,h.g,h.cl||'',h.src].join(',')).join('\n');
+  const csv = 'Hora,Case,Item Number,Class,Gender,Zone,Origen\n' + hist.map(h => [h.t,h.c,h.it,h.cl||'',h.g,'="'+h.z+'"',h.src].join(',')).join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + csv], {type:'text/csv'}));
   a.download = 'Gender_por_Caja_' + new Date().toISOString().slice(0,10) + '.csv'; a.click();
