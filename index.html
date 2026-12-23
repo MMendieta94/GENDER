@@ -76,15 +76,15 @@
   .row{display:flex;justify-content:space-between;align-items:center;gap:10px}
   @media (max-width:900px){.chips{grid-template-columns:repeat(2,1fr)}}
   td.cl{font-weight:700;font-size:1.05em}
-  td.g.SCRUBS,td.zn.Z02{background:#ffd54f;color:#000}
-  td.g.TRANSFERS,td.zn.Z04{background:#d32f2f;color:#fff}
-  td.g.SUPERBIGS,td.zn.Z07{background:#1f4fd8;color:#fff}
+  td.zn.Z01{background:#f7a8f2;color:#000}
+  td.g.SCRUBS,td.zn.Z02{background:#33cc33;color:#000}
+  td.g.TRANSFERS,td.zn.Z03{background:#c8960c;color:#000}
+  td.zn.Z04{background:#ffff00;color:#000}
+  td.zn.Z05{background:#ffc000;color:#000}
+  td.g.SUPERBIGS,td.zn.Z06{background:#45b0e5;color:#000}
   td.zn{font-weight:900;font-size:1.6em;letter-spacing:1px;line-height:1}
   table.hist td.zn{font-size:1.1em;text-align:center}
-  td.zn.Z01{background:#fff;color:#000}
-  td.zn.Z03{background:#4caf50;color:#000}
-  td.zn.Z05{background:#fff6c4;color:#000}
-  td.zn.Z06{background:#ff9800;color:#000}
+
   td.cl.A{background:#ffe5e5;color:#d10000;font-size:2.2em;font-weight:900;line-height:1}
   table.hist td.cl.A{font-size:1.6em}td.cl.B{background:#fff1c2;color:#6b4e00}td.cl.C{background:#ffe0cc;color:#7a3300}td.cl.D{background:#f8d7da;color:#7a1020}td.cl.NA{color:#999;font-weight:400}
 </style>
@@ -471,20 +471,19 @@ function genderTd(g){ return `<td class="g ${GKEY(g)}">${esc(g)}</td>`; }
 function zoneTd(z){ return `<td class="zn Z${z}">${z}</td>`; }
 
 /* Zone por Item (en orden de prioridad):
-   04 Transfers  → la caja tiene más de 3 Item Numbers o más de 1 Gender
-   02 Scrubs     → descripción con SCRUBS/SCRUB/SCW/SCM (regla de Consolidación de Zonas)
-   01 Savage X   → BU del AgingLocationsReport
-   03 Yitty      → BU del AgingLocationsReport (Yitty / Yitty Activewear)
-   07 Super Bigs → prefijo del Item (regla de Inventory Classification)
-   06 Men / 05 Women */
+   03 Transfers    → la caja tiene más de 3 Item Numbers o más de 1 Gender
+   02 Yitty/Scrubs → descripción con SCRUBS/SCRUB/SCW/SCM (Gender "Scrubs") o BU Yitty
+   01 Savage       → BU Savage X del AgingLocationsReport
+   06 Super Bigs   → prefijo del Item (regla de Inventory Classification)
+   05 Men / 04 Women */
 function zoneFor(it, bu, baseG, transfer){
-  if (transfer) return {z:'04', g:'Transfers'};
+  if (transfer) return {z:'03', g:'Transfers'};
   if (DB.scrub.has(it)) return {z:'02', g:'Scrubs'};
   const b = up(bu);
-  if (b === 'SAVAGE X' || b.startsWith('SAVAGE')) return {z:'01', g:baseG};
-  if (b.startsWith('YITTY')) return {z:'03', g:baseG};
-  if (isSuperbig(it)) return {z:'07', g:'Super Bigs'};
-  return baseG === 'MEN' ? {z:'06', g:'MEN'} : {z:'05', g:'WOMEN'};
+  if (b.startsWith('SAVAGE')) return {z:'01', g:baseG};
+  if (b.startsWith('YITTY')) return {z:'02', g:baseG};
+  if (isSuperbig(it)) return {z:'06', g:'Super Bigs'};
+  return baseG === 'MEN' ? {z:'05', g:'MEN'} : {z:'04', g:'WOMEN'};
 }
 
 /* ===================== Búsqueda por Case ===================== */
