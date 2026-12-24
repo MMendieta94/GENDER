@@ -162,8 +162,8 @@
     <div class="row"><h2 style="margin:0">Historial de escaneos</h2>
       <div><button class="sec" id="btnCsv">Exportar CSV</button> <button class="sec" id="btnClr">Limpiar</button></div></div>
     <table class="hist" style="margin-top:10px">
-      <thead><tr><th>Hora</th><th>Case</th><th>Item Number</th><th style="text-align:center">Class</th><th style="text-align:center">Gender</th><th style="text-align:center">Zone</th><th>Origen</th></tr></thead>
-      <tbody id="histBody"><tr><td colspan="7" style="color:#999">Sin escaneos</td></tr></tbody>
+      <thead><tr><th>Hora</th><th>Case</th><th>Item Number</th><th style="text-align:center">Class</th><th style="text-align:center">Gender</th><th style="text-align:center">Zone</th><th style="text-align:center">Simbolo</th><th>Origen</th></tr></thead>
+      <tbody id="histBody"><tr><td colspan="8" style="color:#999">Sin escaneos</td></tr></tbody>
     </table>
   </section>
 
@@ -466,10 +466,13 @@ function genderOf(itemRaw){
 
 function classOf(it){ return DB.abc.get(up(it)) || ''; }
 function classTd(cl){ return `<td class="cl ${cl ? esc(cl) : 'NA'}">${cl ? esc(cl) : '—'}</td>`; }
-const RES_HEAD = '<thead><tr><th>Case</th><th>Item Number</th><th>Class</th><th>Gender</th><th>Zone</th></tr></thead>';
+const RES_HEAD = '<thead><tr><th>Case</th><th>Item Number</th><th>Class</th><th>Gender</th><th>Zone</th><th>Simbolo</th></tr></thead>';
 const GKEY = g => g.replace(/\s+/g,'').toUpperCase();
 function genderTd(g){ return `<td class="g ${GKEY(g)}">${esc(g)}</td>`; }
 function zoneTd(z){ return `<td class="zn Z${z}">${z}</td>`; }
+// Símbolo por Zone
+const SYMBOL = {'01':'S', '02':'Y', '03':'H', '04':'X', '05':'M', '06':'B'};
+function symTd(z){ return `<td class="zn Z${z}">${SYMBOL[z] || ''}</td>`; }
 
 /* Zone por Item (en orden de prioridad):
    04 Transfers    → la caja tiene más de 3 Item Numbers o más de 1 Gender
@@ -512,7 +515,7 @@ function buscar(){
     const zr = zoneFor(it, items.get(it), baseG(it), transfer);
     const cl = classOf(it);
     addHist(c, it, zr.g, cl, zr.z, list.length > 1 ? 'Multi-SKU + OVR' : 'Caja 1 SKU');
-    return `<tr><td>${esc(c)}</td><td>${esc(it)}</td>${classTd(cl)}${genderTd(zr.g)}${zoneTd(zr.z)}</tr>`;
+    return `<tr><td>${esc(c)}</td><td>${esc(it)}</td>${classTd(cl)}${genderTd(zr.g)}${zoneTd(zr.z)}${symTd(zr.z)}</tr>`;
   }).join('');
   $('result').innerHTML = `<table class="res">${RES_HEAD}<tbody>${rows}</tbody></table>` + (note ? `<div class="sub">${note}</div>` : '');
   $('caseIn').focus();
@@ -522,8 +525,8 @@ function buscar(){
 function addHist(c, it, g, cl, z, src){ hist.unshift({t:new Date().toLocaleTimeString('es-MX'), c, it, g, cl, z, src}); renderHist(); }
 function renderHist(){
   $('histBody').innerHTML = hist.length ? hist.slice(0,300).map(h =>
-    `<tr><td>${h.t}</td><td>${esc(h.c)}</td><td>${esc(h.it)}</td>${classTd(h.cl).replace('<td class="cl','<td style="text-align:center" class="cl')}${genderTd(h.g).replace('<td ','<td style="text-align:center" ')}${zoneTd(h.z)}<td><span class="tag">${h.src}</span></td></tr>`).join('')
-    : '<tr><td colspan="7" style="color:#999">Sin escaneos</td></tr>';
+    `<tr><td>${h.t}</td><td>${esc(h.c)}</td><td>${esc(h.it)}</td>${classTd(h.cl).replace('<td class="cl','<td style="text-align:center" class="cl')}${genderTd(h.g).replace('<td ','<td style="text-align:center" ')}${zoneTd(h.z)}${symTd(h.z)}<td><span class="tag">${h.src}</span></td></tr>`).join('')
+    : '<tr><td colspan="8" style="color:#999">Sin escaneos</td></tr>';
 }
 
 /* ===================== Eventos ===================== */
@@ -547,7 +550,7 @@ $('caseIn').addEventListener('keydown', e => { if (e.key === 'Enter') buscar(); 
 $('btnBuscar').onclick = buscar;
 $('btnClr').onclick = () => { hist.length = 0; renderHist(); };
 $('btnCsv').onclick = () => {
-  const csv = 'Hora,Case,Item Number,Class,Gender,Zone,Origen\n' + hist.map(h => [h.t,h.c,h.it,h.cl||'',h.g,'="'+h.z+'"',h.src].join(',')).join('\n');
+  const csv = 'Hora,Case,Item Number,Class,Gender,Zone,Simbolo,Origen\n' + hist.map(h => [h.t,h.c,h.it,h.cl||'',h.g,'="'+h.z+'"',SYMBOL[h.z]||'',h.src].join(',')).join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + csv], {type:'text/csv'}));
   a.download = 'Gender_por_Caja_' + new Date().toISOString().slice(0,10) + '.csv'; a.click();
